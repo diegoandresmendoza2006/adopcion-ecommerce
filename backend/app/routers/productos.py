@@ -36,7 +36,7 @@ def crear_producto(producto: schemas.ProductoCreate, db: Session = Depends(datab
 
 @router.get("/", response_model=List[schemas.ProductoOut])
 def obtener_productos(db: Session = Depends(database.get_db)):
-    return db.query(models.Producto).order_by(models.Producto.id).all()
+    return db.query(models.Producto).order_by(models.Producto.id).limit(1000).all()
 
 
 @router.get("/categorias", response_model=List[schemas.CategoriaOut])

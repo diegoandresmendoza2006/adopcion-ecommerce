@@ -44,24 +44,36 @@ def enlace_reporte(mes: Optional[str] = Query(None, pattern=PATRON_MES), histori
     return schemas.EnlaceOut(ruta=f"/descargas/reporte?t={token}", expira_en=security.MINUTOS_DESCARGA * 60)
 
 
+_ACCION_AUDITORIA = {"I": "INSERT", "U": "UPDATE", "D": "DELETE"}
+_LETRA_ACCION = {v: k for k, v in _ACCION_AUDITORIA.items()}
+
+
 @router.get("/auditoria", response_model=List[schemas.AuditoriaOut])
 def auditoria(response: Response, buscar: Optional[str] = Query(None, max_length=60),
               accion: Optional[str] = Query(None, max_length=20), tabla: Optional[str] = Query(None, max_length=50),
               pagina: Optional[int] = Query(None, ge=1), por_pagina: int = Query(20, ge=1, le=100),
               db: Session = Depends(database.get_db)):
-    """Sin ?pagina devuelve los últimos 200 (como antes). Con ?pagina=N devuelve un bloque (scroll infinito)."""
+    """Lee la vista usuario.v_auditoria (une las 16 tablas aud_* que llenan los triggers).
+    Sin ?pagina devuelve los últimos 200. Con ?pagina=N devuelve un bloque (scroll infinito)."""
     A = models.Auditoria
     consulta = db.query(A)
     if buscar and buscar.strip():
         consulta = consulta.filter(A.nombre_usuario.ilike(like(buscar.strip()), escape="\\"))
     if accion and accion.strip():
-        consulta = consulta.filter(A.accion == accion.strip().upper())
+        consulta = consulta.filter(A.operacion == _LETRA_ACCION.get(accion.strip().upper(), "?"))
     if tabla and tabla.strip():
         consulta = consulta.filter(A.tabla_afectada == tabla.strip())
-    consulta = consulta.order_by(A.id.desc())
+    consulta = consulta.order_by(A.fecha_operacion.desc())
     if pagina is None:
-        return consulta.limit(200).all()
-    return paginar(consulta, response, pagina, por_pagina)
+        filas, inicio = consulta.limit(200).all(), 0
+    else:
+        filas = paginar(consulta, response, pagina, por_pagina)
+        inicio = (pagina - 1) * por_pagina
+    # La vista no tiene un id propio: se numera la posición solo para mostrar la lista
+    return [schemas.AuditoriaOut(id=inicio + i + 1, nombre_usuario=f.nombre_usuario,
+                                 accion=_ACCION_AUDITORIA.get(f.operacion, f.operacion),
+                                 tabla_afectada=f.tabla_afectada, fecha_accion=f.fecha_operacion)
+            for i, f in enumerate(filas)]
 
 
 @router.get("/encargados", response_model=List[schemas.EncargadoOut])
@@ -124,15 +136,17 @@ def _eliminar_usuario(db: Session, u: models.Usuario, forzar: bool, quien: str) 
         db.query(models.SeguimientoAdopcion).filter(models.SeguimientoAdopcion.solicitud_id == s.id).delete()
         if s.estado == ESTADO_APROBADA:
             mascota = db.query(models.Mascota).filter(models.Mascota.id == s.mascota_id).first()
-            if mascota and mascota.estado_adopcion == "Adoptada":
+            if mascota and mascota.estado_adopcion == "Adoptado":
                 mascota.estado_adopcion = "Disponible"
         db.delete(s)
     for o in ordenes:
+        db.query(models.Pago).filter(models.Pago.orden_id == o.id).delete()
         db.query(models.DetalleOrden).filter(models.DetalleOrden.orden_id == o.id).delete()
         db.delete(o)
     # Lo que esta persona resolvió como encargado se conserva (sin su nombre)
     db.query(S).filter(S.resuelto_por_id == u.id).update({S.resuelto_por_id: None})
     db.query(models.FavoritoMascota).filter(models.FavoritoMascota.usuario_id == u.id).delete()
+    db.query(models.Notificacion).filter(models.Notificacion.usuario_id == u.id).delete()
     db.query(models.SeleccionProducto).filter(models.SeleccionProducto.usuario_id == u.id).delete()
     foto = u.foto_url
     db.delete(u)

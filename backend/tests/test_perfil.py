@@ -1,6 +1,10 @@
 """Documento, perfil, foto, doble rol, clientes del admin, favoritos, paginación y sonda."""
+from datetime import datetime
+
+import pytest
+
 from app import imagenes, models
-from .conftest import CLAVE
+from .conftest import CLAVE, EN_POSTGRES
 
 BASE = dict(nombre_completo="Laura Gómez", email="laura@correo.com", password="Clave#Segura9",
             fecha_nacimiento="1998-05-20", telefono="3001234567", direccion="Calle 10 # 5-20",
@@ -229,18 +233,33 @@ def test_solicitudes_paginadas_y_con_total(client, ana, enc1, formulario):
     assert client.get("/adopciones/?pagina=2&por_pagina=1", headers=enc1).json() == []
     assert len(client.get("/adopciones/?buscar=rex", headers=enc1).json()) == 1
     assert client.get("/adopciones/?buscar=zzz", headers=enc1).json() == []
-    assert len(client.get("/adopciones/?estado=En Revisión", headers=enc1).json()) == 1
+    assert len(client.get("/adopciones/?estado=Pendiente", headers=enc1).json()) == 1
     assert len(client.get("/adopciones/", headers=enc1).json()) == 1               # sin pagina: todo, como antes
 
 
+@pytest.mark.skipif(EN_POSTGRES, reason="en PostgreSQL la vista se llena sola con los triggers (ver la prueba siguiente)")
 def test_auditoria_con_filtros(client, admin, db):
-    db.add_all([models.Auditoria(nombre_usuario="Ana", accion="INSERT", tabla_afectada="mascotas"),
-                models.Auditoria(nombre_usuario="Beto", accion="DELETE", tabla_afectada="productos")])
+    db.add_all([models.Auditoria(nombre_usuario="Ana", operacion="I", tabla_afectada="mascota", fecha_operacion=datetime(2026, 1, 1)),
+                models.Auditoria(nombre_usuario="Beto", operacion="D", tabla_afectada="producto", fecha_operacion=datetime(2026, 1, 2))])
     db.commit()
     assert len(client.get("/admin/auditoria?accion=delete", headers=admin).json()) == 1
     assert len(client.get("/admin/auditoria?buscar=ana", headers=admin).json()) == 1
     r = client.get("/admin/auditoria?pagina=1&por_pagina=1", headers=admin)
     assert len(r.json()) == 1 and r.headers["x-total-count"] == "2"
+
+
+@pytest.mark.skipif(not EN_POSTGRES, reason="necesita los triggers de auditoría de PostgreSQL")
+def test_auditoria_la_llenan_los_triggers(client, admin, db):
+    db.add(models.Mascota(id=50, nombre="Firulais", especie_id=1, estado_adopcion="Disponible", refugio_id=1))
+    db.commit()
+    db.query(models.Mascota).filter(models.Mascota.id == 50).update({models.Mascota.nombre: "Firu"})
+    db.commit()
+    db.query(models.Mascota).filter(models.Mascota.id == 50).delete()
+    db.commit()
+    for accion in ("INSERT", "UPDATE", "DELETE"):
+        r = client.get(f"/admin/auditoria?tabla=mascota&accion={accion}", headers=admin)
+        assert r.status_code == 200 and len(r.json()) >= 1 and r.json()[0]["accion"] == accion
+    assert client.get("/admin/auditoria?pagina=1&por_pagina=2", headers=admin).headers["x-total-count"]
 
 
 def test_inventario_con_busqueda(client, enc1):

@@ -57,7 +57,7 @@ def test_enlace_de_certificado_no_sirve_para_otro_archivo_ni_vencido(client, ana
 # ---------- historial por meses ----------
 def _poner_fechas(db, usuarios, meses_y_ventas):
     for i, (anio, mes, total) in enumerate(meses_y_ventas, start=1):
-        db.add(models.OrdenCompra(usuario_id=3, total=total, estado_pedido="Pagado",
+        db.add(models.OrdenCompra(usuario_id=3, total=total, estado_pedido="Pagada",
                                   fecha_compra=datetime(anio, mes, 5, 10)))
     db.commit()
 
@@ -141,7 +141,7 @@ def test_admin_elimina_encargado_sin_historial(client, admin, db):
 
 
 def test_no_se_elimina_encargado_con_historial_sin_forzar(client, admin, db):
-    db.add(models.OrdenCompra(usuario_id=2, total=5, estado_pedido="Pagado"))
+    db.add(models.OrdenCompra(usuario_id=2, total=5, estado_pedido="Pagada"))
     db.commit()
     assert client.delete("/admin/encargados/2", headers=admin).status_code == 409
     assert client.delete("/admin/encargados/2?forzar=true", headers=admin).status_code == 204
@@ -151,7 +151,7 @@ def test_no_se_elimina_encargado_con_historial_sin_forzar(client, admin, db):
 def test_forzar_elimina_cliente_con_historial_y_libera_la_mascota(client, ana, enc1, admin, formulario, db):
     sid = _adopcion_aprobada(client, ana, enc1, formulario)
     db.add(models.SeguimientoAdopcion(solicitud_id=sid, estado_salud="Bueno"))
-    db.add(models.OrdenCompra(usuario_id=3, total=20, estado_pedido="Pagado"))
+    db.add(models.OrdenCompra(usuario_id=3, total=20, estado_pedido="Pagada"))
     db.commit()
     mascota_id = db.query(models.SolicitudAdopcion).get(sid).mascota_id
     assert client.delete("/admin/clientes/3", headers=admin).status_code == 409

@@ -1,8 +1,8 @@
 """Favoritos del usuario: mascotas y productos.
 
 Se guardan en el servidor para que no se pierdan al cambiar de celular.
- - Mascotas  -> tabla adopcion.favoritos_mascotas
- - Productos -> tabla adopcion.seleccion_productos con tipo_lista = 'FAVORITO'
+ - Mascotas  -> tabla adopciones.favorito_mascota
+ - Productos -> tabla ecommerce.seleccion_producto con sele_tipo_lista = 'Favoritos'
 (El carrito de compras vive en la app y solo la COMPRA llega al backend, igual que en Angular.)
 """
 import math
@@ -13,7 +13,7 @@ from .. import models, schemas, security
 from ..database import get_db
 
 router = APIRouter(prefix="/favoritos", tags=["Favoritos"])
-FAVORITO = "FAVORITO"
+FAVORITO = "Favoritos"   # valor de sele_tipo_lista en la base de datos
 
 
 # ---------- Mascotas ----------

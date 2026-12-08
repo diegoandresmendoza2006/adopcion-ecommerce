@@ -374,6 +374,22 @@ class CompraItem(BaseModel):
 
 class CompraCreate(BaseModel):
     items: List[CompraItem] = Field(min_length=1)
+    metodo_pago_id: int = 1   # 1 = Efectivo (ver GET /compras/metodos-pago)
+
+
+class MetodoPagoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    nombre: str
+
+
+class NotificacionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    titulo: str
+    mensaje: Optional[str] = None
+    leida: bool
+    fecha_creacion: Optional[datetime] = None
 
 
 class OrdenOut(BaseModel):
@@ -484,7 +500,7 @@ class PaginaProductos(BaseModel):
 from typing import Literal
 from pydantic import Field
 
-EstadoMascota = Literal["Disponible", "En Proceso", "Adoptada"]
+EstadoMascota = Literal["Disponible", "En proceso", "Adoptado"]
 
 
 class MascotaPut(BaseModel):

@@ -4,7 +4,7 @@
 def test_crear_solicitud_completa(client, ana, formulario):
     r = client.post("/adopciones/", json=formulario, headers=ana)
     assert r.status_code == 201
-    assert r.json()["estado"] == "En Revisión"
+    assert r.json()["estado"] == "Pendiente"
 
 
 def test_solo_usuarios_envian_solicitudes(client, enc1, formulario):
@@ -89,7 +89,7 @@ def test_rechazar_con_comentario(client, enc1, ana, formulario):
 def test_aprobar_marca_la_mascota_como_adoptada(client, enc1, ana, formulario):
     sid = client.post("/adopciones/", json=formulario, headers=ana).json()["id"]
     client.patch(f"/adopciones/{sid}", json={"estado": "Aprobada"}, headers=enc1)
-    assert client.get("/mascotas/1").json()["estado_adopcion"] == "Adoptada"
+    assert client.get("/mascotas/1").json()["estado_adopcion"] == "Adoptado"
 
 
 def test_al_aprobar_se_rechazan_las_demas_con_aviso(client, enc1, ana, beto, formulario):
@@ -133,7 +133,7 @@ def test_aspirantes_de_una_mascota(client, enc1, ana, beto, formulario):
     client.post("/adopciones/", json={**formulario, "nombre_contacto": "Beto Prueba"}, headers=beto)
     r = client.get("/adopciones/mascota/1", headers=enc1)
     assert r.status_code == 200 and len(r.json()) == 2
-    assert {x["estado"] for x in r.json()} == {"En Revisión"}
+    assert {x["estado"] for x in r.json()} == {"Pendiente"}
 
 
 def test_aspirantes_permisos(client, enc2, ana, admin):

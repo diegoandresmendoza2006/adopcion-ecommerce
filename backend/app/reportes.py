@@ -49,18 +49,18 @@ def calcular_metricas(db: Session, mes: Optional[str]) -> schemas.MetricasOut:
         return consulta.scalar() or 0
 
     en_mes_sol = (S.fecha_solicitud >= inicio, S.fecha_solicitud < fin)
-    en_mes_ord = (O.fecha_compra >= inicio, O.fecha_compra < fin)
+    en_mes_ord = (O.fecha_compra >= inicio, O.fecha_compra < fin, O.estado_pedido != "Cancelada")
     return schemas.MetricasOut(
         mes=etiqueta,
         solicitudes_mes=contar(db.query(func.count(S.id)).filter(*en_mes_sol)),
         adopciones_mes=contar(db.query(func.count(S.id)).filter(S.estado == ESTADO_APROBADA, *en_mes_sol)),
         pedidos_mes=contar(db.query(func.count(O.id)).filter(*en_mes_ord)),
         ventas_mes=float(db.query(func.coalesce(func.sum(O.total), 0)).filter(*en_mes_ord).scalar() or 0),
-        ventas_totales=float(db.query(func.coalesce(func.sum(O.total), 0)).scalar() or 0),
+        ventas_totales=float(db.query(func.coalesce(func.sum(O.total), 0)).filter(O.estado_pedido != "Cancelada").scalar() or 0),
         usuarios_registrados=contar(db.query(func.count(U.id))),
         usuarios_nuevos_mes=contar(db.query(func.count(U.id)).filter(U.fecha_registro >= inicio, U.fecha_registro < fin)),
         mascotas_disponibles=contar(db.query(func.count(M.id)).filter(M.estado_adopcion == "Disponible")),
-        mascotas_adoptadas=contar(db.query(func.count(M.id)).filter(M.estado_adopcion == "Adoptada")),
+        mascotas_adoptadas=contar(db.query(func.count(M.id)).filter(M.estado_adopcion == "Adoptado")),
     )
 
 
@@ -78,8 +78,8 @@ def serie_mensual(db: Session) -> List[schemas.MesOut]:
     S, O, U = models.SolicitudAdopcion, models.OrdenCompra, models.Usuario
     solicitudes = _por_mes(db, S.fecha_solicitud, func.count(S.id))
     adopciones = _por_mes(db, S.fecha_solicitud, func.count(S.id), S.estado == ESTADO_APROBADA)
-    pedidos = _por_mes(db, O.fecha_compra, func.count(O.id))
-    ventas = _por_mes(db, O.fecha_compra, func.coalesce(func.sum(O.total), 0))
+    pedidos = _por_mes(db, O.fecha_compra, func.count(O.id), O.estado_pedido != "Cancelada")
+    ventas = _por_mes(db, O.fecha_compra, func.coalesce(func.sum(O.total), 0), O.estado_pedido != "Cancelada")
     nuevos = _por_mes(db, U.fecha_registro, func.count(U.id))
 
     hoy = datetime.now()

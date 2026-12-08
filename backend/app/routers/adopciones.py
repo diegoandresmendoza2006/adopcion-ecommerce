@@ -6,15 +6,16 @@ from .. import schemas
 from .. import database
 from .. import models
 from .. import security
+from .. import procedimientos
 from ..paginacion import like, paginar
 
 router = APIRouter(prefix="/adopciones", tags=["Solicitudes de Adopción"])
 
 # Textos de estado. Deben coincidir con la restricción (CHECK) de tu base de datos.
-ESTADO_REVISION = "En Revisión"
+ESTADO_REVISION = "Pendiente"      # en la base de datos: Pendiente / Aprobada / Rechazada
 ESTADO_APROBADA = "Aprobada"
 ESTADO_RECHAZADA = "Rechazada"
-MASCOTA_ADOPTADA = "Adoptada"
+MASCOTA_ADOPTADA = "Adoptado"
 
 # Campos del formulario que se copian tal cual desde la petición a la tabla
 CAMPOS_FORMULARIO = (
@@ -147,23 +148,12 @@ def cambiar_estado(solicitud_id: int, datos: schemas.EstadoUpdate, db: Session =
     if datos.estado == ESTADO_APROBADA and m.estado_adopcion == MASCOTA_ADOPTADA:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Esta mascota ya fue adoptada por otra persona")
 
-    s.estado = datos.estado
-    s.comentario_encargado = _limpio(datos.comentario)
-    s.fecha_respuesta = datetime.now()
-    s.resuelto_por_id = usuario.id
-
-    if datos.estado == ESTADO_APROBADA:
-        m.estado_adopcion = MASCOTA_ADOPTADA
-        # Regla de negocio: al adoptarse, las demás solicitudes pendientes de esa mascota se rechazan
-        otras = (db.query(models.SolicitudAdopcion)
-                 .filter(models.SolicitudAdopcion.mascota_id == m.id,
-                         models.SolicitudAdopcion.id != s.id,
-                         models.SolicitudAdopcion.estado == ESTADO_REVISION).all())
-        for otra in otras:
-            otra.estado = ESTADO_RECHAZADA
-            otra.comentario_encargado = f"{m.nombre} fue adoptada por otra persona. ¡Gracias por tu interés!"
-            otra.fecha_respuesta = datetime.now()
-    db.commit()
+    # Procedimiento almacenado: aprueba/rechaza, actualiza la mascota y rechaza las demás
+    # solicitudes pendientes en una sola transacción (COMMIT, o ROLLBACK si algo falla).
+    try:
+        procedimientos.resolver_solicitud(db, solicitud_id, usuario.id, datos.estado, _limpio(datos.comentario))
+    except procedimientos.ErrorNegocio as e:
+        raise HTTPException(status_code=e.codigo, detail=e.mensaje)
     return _a_detalle(_consulta_detalle(db).filter(models.SolicitudAdopcion.id == solicitud_id).first())
 
 

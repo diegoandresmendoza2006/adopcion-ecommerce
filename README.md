@@ -4,7 +4,7 @@ Plataforma web de **adopción de mascotas y tienda solidaria**. Los usuarios ado
 los encargados gestionan su refugio; el administrador supervisa todo el sistema.
 
 - **Frontend:** Angular (standalone, signals, zoneless), iconos con Lucide (`@ng-icons`)
-- **Backend:** FastAPI + SQLAlchemy + PostgreSQL (esquema `adopcion`)
+- **Backend:** FastAPI + SQLAlchemy + PostgreSQL (esquemas `adopciones`, `ecommerce` y `usuario`)
 - **Fotos:** Cloudinary (subida desde el navegador)
 - **Autenticación:** JWT con roles
 
@@ -37,22 +37,25 @@ Mockups de las pantallas: [docs/mockups/mockups.html](docs/mockups/mockups.html)
 ## Puesta en marcha
 
 ### 1. Base de datos
-```sql
-CREATE DATABASE adopcion_ecommerce;
-CREATE USER usuario_adopcion WITH PASSWORD 'tu_clave';
-GRANT ALL ON DATABASE adopcion_ecommerce TO usuario_adopcion;
-```
-Luego carga el esquema y aplica la migración del formulario de adopción:
+Hay dos caminos (la base resultante es la misma):
+
+**A. Restaurar el respaldo** (trae ~100.000 registros de prueba). Crea una base vacía y restaura
+`04_Respaldo.backup` (pgAdmin: clic derecho en la base → *Restore*; o `pg_restore -d adopcion_ecommerce --no-owner 04_Respaldo.backup`).
+Después ejecuta una sola vez la extensión de la aplicación:
 ```bash
-psql -U usuario_adopcion -d adopcion_ecommerce -f schema.sql
-psql -U postgres -h localhost -d adopcion_ecommerce -f backend/migrations/002_formulario_adopcion.sql
+psql -d adopcion_ecommerce -v ON_ERROR_STOP=1 -f backend/sql/01_extension_app.sql
 ```
-La migración agrega a `solicitudes_adopcion` los datos del formulario completo (fecha de nacimiento,
-vivienda, entorno, experiencia previa, disponibilidad) y el comentario del encargado. Debe ejecutarla
-el **usuario dueño de las tablas** (por ejemplo `postgres`), porque modifica la estructura. Es segura de
-repetir y conserva las solicitudes existentes. Si `schema.sql` ya fue generado después de esta
-migración, ya incluye esas columnas.
-En una base nueva y vacía (por ejemplo la de la nube), crea los roles y el primer administrador con:
+
+**B. Desde cero**, sin datos masivos:
+```bash
+psql -d adopcion_ecommerce -v ON_ERROR_STOP=1 -f backend/sql/03_Script_Base_Datos.sql
+```
+La base se entrega SIN los índices de optimización; van aparte (`backend/sql/indices/`): `01_indices_quitar.sql`, `02_indices_crear.sql`
+y `03_pruebas_explain.sql` para comparar los planes de consulta sin y con índices.
+
+Usuarios de demostración (ya incluidos en ambos caminos): `carlos.rojas@adopcommerce.com` / `Admin123*` (administrador),
+`laura.gomez@peluditos.com` / `Encargado123*` (encargada) y `andrea.mendoza@gmail.com` / `Cliente123*` (usuario).
+Si prefieres crear tu propio administrador en una base nueva y vacía:
 ```bash
 cd backend
 python scripts/crear_admin.py
@@ -152,15 +155,18 @@ Cubren autenticación, roles, mascotas (incluido el límite de 240 meses), formu
 ```
 backend/app/        main.py, models.py, schemas.py, security.py, routers/
 backend/tests/      pruebas con pytest
-backend/migrations/ cambios de base de datos sobre schema.sql
+backend/sql/        scripts de la base de datos (extensión, script completo, índices)
+backend/migraciones_antiguas/ cambios de la base anterior (ya no se usan)
 frontend/src/app/   components/, services/, models/, guards/, iconos.ts, app.routes.ts
 docs/               base-de-datos.md, paginacion.md, mockups/
 ```
 
 ## Base de datos
-Esquema `adopcion` con 12 tablas: roles, refugios, usuarios, mascotas, solicitudes_adopcion,
-seguimiento_adopciones, categorias_productos, productos, seleccion_productos,
-ordenes_compra, detalles_orden y auditoria.
+Tres esquemas: `adopciones` (refugio, especie, raza, mascota, solicitud_adopcion, seguimiento_adopcion,
+favorito_mascota), `ecommerce` (categoria_producto, producto, seleccion_producto, metodo_pago, orden_compra,
+detalle_orden, pago) y `usuario` (role, usuario, notificacion), más 16 tablas de auditoría `aud_*` llenadas por triggers.
+Incluye funciones, 3 procedimientos almacenados con COMMIT/ROLLBACK (`sp_registrar_compra`, `sp_cancelar_orden`,
+`sp_resolver_solicitud`) y triggers de negocio. Detalle en [docs/base-de-datos.md](docs/base-de-datos.md).
 
 ## Autor
 Diego — Proyecto de Desarrollo Orientado a Plataformas.

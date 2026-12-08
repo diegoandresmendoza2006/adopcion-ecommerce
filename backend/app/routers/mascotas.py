@@ -1,6 +1,6 @@
 import math
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import case, func
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from .. import schemas
@@ -31,10 +31,11 @@ def crear_mascota(mascota: schemas.MascotaCreate, db: Session = Depends(get_db),
     if not refugio:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El refugio especificado no existe")
 
+    especie_id = models.obtener_o_crear_especie(db, mascota.especie)
     nueva_mascota = models.Mascota(
         nombre=mascota.nombre,
-        especie=mascota.especie,
-        raza=mascota.raza,
+        especie_id=especie_id,
+        raza_id=models.obtener_o_crear_raza(db, mascota.raza, especie_id),
         edad_meses=mascota.edad_meses,
         descripcion=mascota.descripcion,
         estado_adopcion=mascota.estado_adopcion,
@@ -51,10 +52,11 @@ def crear_mascota(mascota: schemas.MascotaCreate, db: Session = Depends(get_db),
 def obtener_mascotas(especie: Optional[str] = None, estado: Optional[str] = None, db: Session = Depends(get_db)):
     query = db.query(models.Mascota)
     if especie:
-        query = query.filter(models.Mascota.especie.ilike(f"%{especie}%"))
+        query = query.filter(models.Mascota.especie_id.in_(
+            select(models.Especie.id).where(models.Especie.nombre.ilike(f"%{especie}%"))))
     if estado:
         query = query.filter(models.Mascota.estado_adopcion.ilike(f"%{estado}%"))
-    return query.order_by(models.Mascota.id).all()
+    return query.order_by(models.Mascota.id).limit(1000).all()
 
 
 # Catálogo: filtros + orden + paginación. El servidor devuelve solo UN bloque de resultados.
@@ -77,9 +79,11 @@ def buscar_mascotas(
     M = models.Mascota
     consulta = db.query(M)
     if raza and raza.strip():
-        consulta = consulta.filter(M.raza.ilike(_like(raza.strip()), escape="\\"))
+        consulta = consulta.filter(M.raza_id.in_(
+            select(models.Raza.id).where(models.Raza.nombre.ilike(_like(raza.strip()), escape="\\"))))
     if especie and especie.strip():
-        consulta = consulta.filter(func.lower(M.especie) == especie.strip().lower())
+        consulta = consulta.filter(M.especie_id.in_(
+            select(models.Especie.id).where(func.lower(models.Especie.nombre) == especie.strip().lower())))
     if estado and estado.strip():
         consulta = consulta.filter(M.estado_adopcion == estado.strip())
     if edad_min is not None:
@@ -90,7 +94,7 @@ def buscar_mascotas(
     total = consulta.count()
 
     # Siempre: disponibles primero, "En Proceso" después y "Adoptada" al final. Luego el orden elegido.
-    prioridad = case((M.estado_adopcion == "Adoptada", 2), (M.estado_adopcion == "En Proceso", 1), else_=0)
+    prioridad = case((M.estado_adopcion == "Adoptado", 2), (M.estado_adopcion == "En proceso", 1), else_=0)
     criterios = {
         "recientes": [M.id.desc()],
         "nombre": [func.lower(M.nombre).asc(), M.id.asc()],
@@ -163,7 +167,7 @@ def _aplicar_cambios(db: Session, mascota: models.Mascota, cambios: dict, usuari
 
     # Regla de negocio: si ya fue adoptada de verdad, no se puede "des-adoptar" editando
     nuevo_estado = cambios.get("estado_adopcion")
-    if nuevo_estado and nuevo_estado != "Adoptada" and mascota.estado_adopcion == "Adoptada":
+    if nuevo_estado and nuevo_estado != "Adoptado" and mascota.estado_adopcion == "Adoptado":
         cerrada = (db.query(models.SolicitudAdopcion)
                    .filter(models.SolicitudAdopcion.mascota_id == mascota.id,
                            models.SolicitudAdopcion.estado.in_(_ESTADOS_ADOPCION_CERRADA)).count())
@@ -172,6 +176,16 @@ def _aplicar_cambios(db: Session, mascota: models.Mascota, cambios: dict, usuari
                                 detail="Esta mascota ya tiene una adopción aprobada; no se puede volver a ponerla disponible")
 
     foto_vieja = mascota.imagen_url
+    cambios_originales = dict(cambios)
+
+    # especie y raza llegan como texto; en la base son llaves foráneas a las tablas especie y raza
+    nombre_especie = cambios.pop("especie", None)
+    nombre_raza = cambios.pop("raza", None)
+    cambia_raza = "raza" in cambios_originales
+    if nombre_especie:
+        mascota.especie_id = models.obtener_o_crear_especie(db, nombre_especie)
+    if cambia_raza:
+        mascota.raza_id = models.obtener_o_crear_raza(db, nombre_raza, mascota.especie_id)
 
     for campo, valor in cambios.items():
         setattr(mascota, campo, valor)
@@ -217,7 +231,7 @@ def eliminar_mascota(mascota_id: int, forzar: bool = False, db: Session = Depend
         # Regla de negocio: por defecto se conserva el historial
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=f"No se puede eliminar: tiene {len(solicitudes)} solicitud(es) de adopción registradas. "
-                                   "Márcala como 'Adoptada' para conservar el historial (el administrador puede forzar el borrado)")
+                                   "Márcala como 'Adoptado' para conservar el historial (el administrador puede forzar el borrado)")
 
     if solicitudes and forzar:
         # Borrado forzado: SOLO administrador. Borra también solicitudes y seguimientos de esta mascota.

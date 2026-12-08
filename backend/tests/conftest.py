@@ -1,10 +1,15 @@
 """Configuración de las pruebas.
 
-Las pruebas NO tocan tu PostgreSQL: usan una base SQLite temporal que imita el esquema
-`adopcion`. Cada prueba empieza con datos limpios (3 roles, 2 refugios, usuarios de ejemplo).
+Por defecto las pruebas NO tocan tu PostgreSQL: usan una base SQLite temporal que imita los
+tres esquemas (adopciones, ecommerce, usuario). Cada prueba empieza con datos limpios.
 
 Ejecutar (desde la carpeta backend, con el venv activo):
     pip install -r requirements-dev.txt
+    pytest -v
+
+Modo PostgreSQL (prueba también los procedimientos almacenados y los triggers). Usa una base de
+PRUEBAS (restaurada del .backup + 01_extension_app.sql), NUNCA la de producción: se vacía en cada prueba.
+    set TEST_DATABASE_URL=postgresql+psycopg://usuario:clave@localhost:5432/adopcion_test   (Windows)
     pytest -v
 """
 import os
@@ -13,7 +18,8 @@ import tempfile
 
 # Variables de entorno ANTES de importar la app (security.py y database.py las leen al importarse)
 _tmp = tempfile.mkdtemp()
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/main.db"
+EN_POSTGRES = bool(os.getenv("TEST_DATABASE_URL"))
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{_tmp}/main.db"
 os.environ["SECRET_KEY"] = "clave-solo-para-pruebas-0123456789"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -25,10 +31,42 @@ from app import database, models, security
 from app.main import app
 
 
-@event.listens_for(database.engine, "connect")
-def _adjuntar_esquema(conexion, _):
-    # SQLite no tiene esquemas: "adopcion" se simula con un segundo archivo adjunto
-    conexion.execute(f"ATTACH DATABASE '{_tmp}/adopcion.db' AS adopcion")
+if not EN_POSTGRES:
+    @event.listens_for(database.engine, "connect")
+    def _adjuntar_esquemas(conexion, _):
+        # SQLite no tiene esquemas: cada uno se simula con un archivo adjunto
+        for esquema in ("adopciones", "ecommerce", "usuario"):
+            conexion.execute(f"ATTACH DATABASE '{_tmp}/{esquema}.db' AS {esquema}")
+else:
+    @event.listens_for(database.engine, "before_cursor_execute", retval=True)
+    def _permitir_ids_explicitos(conn, cursor, statement, parameters, context, executemany):
+        # Las PK de la base son GENERATED ALWAYS; las pruebas siembran ids fijos
+        if statement.lstrip().upper().startswith("INSERT INTO") and ") VALUES (" in statement:
+            statement = statement.replace(") VALUES (", ") OVERRIDING SYSTEM VALUE VALUES (", 1)
+        return statement, parameters
+
+
+def _vaciar_y_reiniciar_postgres():
+    from sqlalchemy import text
+    tablas = [t for t in database.Base.metadata.sorted_tables if t.name != "v_auditoria"]
+    with database.engine.begin() as c:
+        c.execute(text("TRUNCATE " + ", ".join(f'{t.schema}."{t.name}"' for t in tablas) + " CASCADE"))
+        # también las tablas aud_* (las llenan los triggers al sembrar datos)
+        aud = c.execute(text("SELECT schemaname || '.' || tablename FROM pg_tables WHERE tablename LIKE 'aud\\_%'")).scalars().all()
+        c.execute(text("TRUNCATE " + ", ".join(aud)))
+
+
+def _alinear_secuencias_postgres():
+    from sqlalchemy import text
+    with database.engine.begin() as c:
+        for t in database.Base.metadata.sorted_tables:
+            pk = list(t.primary_key.columns)
+            if t.name == "v_auditoria" or len(pk) != 1:
+                continue
+            col = pk[0].name
+            c.execute(text(
+                f"SELECT setval(pg_get_serial_sequence('{t.schema}.{t.name}', '{col}'), "
+                f"COALESCE((SELECT MAX({col}) FROM {t.schema}.{t.name}), 0) + 1, false)"))
 
 
 CLAVE = "Clave#Segura9"
@@ -46,12 +84,17 @@ USUARIOS = {
 
 @pytest.fixture()
 def db():
-    database.Base.metadata.drop_all(database.engine)
-    database.Base.metadata.create_all(database.engine)
+    if EN_POSTGRES:
+        _vaciar_y_reiniciar_postgres()
+    else:
+        database.Base.metadata.drop_all(database.engine)
+        database.Base.metadata.create_all(database.engine)
     sesion = database.SessionLocal()
     sesion.add_all([models.Rol(id=1, nombre="Administrador"), models.Rol(id=2, nombre="Encargado"),
                     models.Rol(id=3, nombre="Usuario"),
-                    models.Refugio(id=1, nombre="Refugio Uno"), models.Refugio(id=2, nombre="Refugio Dos")])
+                    models.Refugio(id=1, nombre="Refugio Uno"), models.Refugio(id=2, nombre="Refugio Dos"),
+                    models.Especie(id=1, nombre="Perro"), models.Especie(id=2, nombre="Gato"),
+                    models.MetodoPago(id=1, nombre="Efectivo"), models.MetodoPago(id=2, nombre="Tarjeta")])
     sesion.commit()
     sesion.add_all([
         models.Usuario(id=i, nombre_completo=f"{nombre.capitalize()} Prueba", email=f"{nombre}@correo.com",
@@ -59,13 +102,15 @@ def db():
         for i, (nombre, rol, refugio) in USUARIOS.items()
     ])
     sesion.add_all([
-        models.Mascota(id=1, nombre="Rex", especie="Perro", estado_adopcion="Disponible", refugio_id=1),
-        models.Mascota(id=2, nombre="Misi", especie="Gato", estado_adopcion="Disponible", refugio_id=2),
+        models.Mascota(id=1, nombre="Rex", especie_id=1, estado_adopcion="Disponible", refugio_id=1),
+        models.Mascota(id=2, nombre="Misi", especie_id=2, estado_adopcion="Disponible", refugio_id=2),
         models.CategoriaProducto(id=1, nombre="Alimento"),
     ])
     sesion.commit()
     sesion.add(models.Producto(id=1, nombre="Croquetas", precio=10, stock=2, categoria_id=1))
     sesion.commit()
+    if EN_POSTGRES:
+        _alinear_secuencias_postgres()
     yield sesion
     sesion.close()
 

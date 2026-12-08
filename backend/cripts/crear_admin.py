@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import models, security          # noqa: E402  (necesitan el sys.path de arriba)
 from app.database import SessionLocal     # noqa: E402
 
-ROLES = {1: "Administrador", 2: "Encargado", 3: "Usuario", 4: "Invitado"}
+ROLES = {1: "Administrador", 2: "Encargado", 3: "Usuario"}
 
 
 def main() -> None:

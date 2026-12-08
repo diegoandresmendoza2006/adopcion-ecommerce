@@ -38,7 +38,10 @@ def hash_password(password: str):
 
 
 def verify_password(plain_password, hashed_password):
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except ValueError:      # el hash guardado no es un bcrypt válido (p. ej. datos de relleno)
+        return False
 
 
 def create_access_token(data: dict):

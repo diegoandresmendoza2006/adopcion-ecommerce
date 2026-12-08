@@ -73,6 +73,6 @@ def test_admin_puede_forzar_el_borrado(client, admin, ana, formulario):
 def test_mascota_adoptada_no_vuelve_a_disponible(client, enc1, ana, formulario):
     sid = client.post("/adopciones/", json=formulario, headers=ana).json()["id"]
     assert client.patch(f"/adopciones/{sid}", json={"estado": "Aprobada"}, headers=enc1).status_code == 200
-    assert client.get("/mascotas/1").json()["estado_adopcion"] == "Adoptada"
+    assert client.get("/mascotas/1").json()["estado_adopcion"] == "Adoptado"
     r = client.patch("/mascotas/1", json={"estado_adopcion": "Disponible"}, headers=enc1)
     assert r.status_code == 409
