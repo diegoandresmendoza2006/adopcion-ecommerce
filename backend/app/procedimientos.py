@@ -64,7 +64,7 @@ def registrar_compra(db: Session, usuario_id: int, metodo_pago_id: int, cantidad
             raise ErrorNegocio(f'Stock insuficiente para "{p.nombre}" (quedan {p.stock})')
         total += Decimal(str(p.precio)) * cantidad
     try:
-        orden = models.OrdenCompra(usuario_id=usuario_id, total=total, estado_pedido="Pagada")
+        orden = models.OrdenCompra(usuario_id=usuario_id, total=total, estado_pedido="Pendiente")
         db.add(orden)
         db.flush()
         for producto_id, cantidad in cantidades.items():
@@ -92,13 +92,33 @@ def cancelar_orden(db: Session, orden_id: int) -> None:
     orden = db.get(models.OrdenCompra, orden_id)
     if not orden:
         raise ErrorNegocio(f"La orden {orden_id} no existe", 404)
-    if orden.estado_pedido not in ("Pendiente", "Pagada"):
-        raise ErrorNegocio(f"No se puede cancelar una orden en estado {orden.estado_pedido}")
+    if orden.estado_pedido != "Pendiente":
+        raise ErrorNegocio(f"Solo se puede cancelar un pedido pendiente (estado actual: {orden.estado_pedido})")
     for d in db.query(models.DetalleOrden).filter(models.DetalleOrden.orden_id == orden_id).all():
         p = db.get(models.Producto, d.producto_id)
         if p:
             p.stock += d.cantidad
     orden.estado_pedido = "Cancelada"
+    db.commit()
+
+
+TRANSICIONES_ORDEN = {("Pendiente", "Pagada"), ("Pagada", "Enviada"), ("Enviada", "Entregada")}
+
+
+def cambiar_estado_orden(db: Session, orden_id: int, nuevo_estado: str) -> None:
+    """Pendiente -> Pagada (confirmación) -> Enviada -> Entregada. Notifica al cliente (trigger)."""
+    if _es_postgres(db):
+        fila = _llamar(db, "CALL ecommerce.sp_cambiar_estado_orden(:o, :e, CAST(NULL AS text))",
+                       {"o": orden_id, "e": nuevo_estado})
+        if fila[0]:
+            raise ErrorNegocio(fila[0], 404 if "no existe" in fila[0] else 400)
+        return
+    orden = db.get(models.OrdenCompra, orden_id)
+    if not orden:
+        raise ErrorNegocio(f"La orden {orden_id} no existe", 404)
+    if (orden.estado_pedido, nuevo_estado) not in TRANSICIONES_ORDEN:
+        raise ErrorNegocio(f"Cambio de estado no permitido: {orden.estado_pedido} -> {nuevo_estado}")
+    orden.estado_pedido = nuevo_estado
     db.commit()
 
 

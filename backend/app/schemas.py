@@ -400,6 +400,26 @@ class OrdenOut(BaseModel):
     fecha_compra: Optional[datetime] = None
 
 
+class ItemGestionOut(BaseModel):
+    producto_nombre: str
+    cantidad: int
+    precio_unitario: float
+
+
+class OrdenGestionOut(BaseModel):
+    id: int
+    total: float
+    estado_pedido: str
+    fecha_compra: Optional[datetime] = None
+    cliente_nombre: str
+    metodo_pago: Optional[str] = None
+    items: List[ItemGestionOut] = []
+
+
+class CambioEstadoOrden(BaseModel):
+    estado: str
+
+
 class SeguimientoCreate(BaseModel):
     solicitud_id: int
     estado_salud: str
